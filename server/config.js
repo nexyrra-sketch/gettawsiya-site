@@ -31,6 +31,8 @@ const C = {
   /* money settings (AED). Budget 0 = no cap. */
   aiBudget: () => { const v = ov('ai_budget_aed'); return v != null ? Math.max(0, Number(v) || 0) : (Number(env('AI_BUDGET_AED', '300')) || 0); },
   fixedCosts: () => { const v = ov('fixed_costs_aed'); return v != null ? Math.max(0, Number(v) || 0) : 60; },
+  /* the WhatsApp number behind the buttons on reports */
+  reportWhatsapp: () => env('REPORT_WHATSAPP', '971503953988').replace(/\D/g, ''),
   usdAed: 3.6725, OV, FALLBACK,
   allowPrivateFetch: () => env('ALLOW_PRIVATE_FETCH') === '1'
 };

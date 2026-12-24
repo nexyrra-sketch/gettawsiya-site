@@ -78,6 +78,15 @@ router.get(/^\/brand\/logo\/([A-Za-z0-9_-]{16,64})$/, U.limit('logo', 300, 60e3)
   res.send(lg.data);
 }));
 
+/* the business's own website photos used on its report (resized copies kept with the run) */
+router.get(/^\/brand\/photo\/([A-Za-z0-9_-]{16,64})\/(\d)$/, U.limit('photo', 600, 60e3), wrap(async (req, res) => {
+  const x = await resolve(req.params[0]);
+  const f = x && x.run ? (await q('SELECT type, data FROM run_photos WHERE run_id=$1 AND n=$2', [x.run.id, +req.params[1]])).rows[0] : null;
+  if (!f) return res.status(404).set('Cache-Control', 'public, max-age=300').end();
+  res.set({ 'Content-Type': f.type, 'Cache-Control': 'public, max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cross-Origin-Resource-Policy': 'same-site' });
+  res.send(f.data);
+}));
+
 /* ------------------------------------------------------------------ public pages */
 router.get(new RegExp(`^${LANGS}/report/([A-Za-z0-9_-]{16,64})/?$`), wrap(async (req, res) => {
   const lang = langOf(req), token = req.params[1];
@@ -90,7 +99,7 @@ router.get(new RegExp(`^${LANGS}/report/([A-Za-z0-9_-]{16,64})/?$`), wrap(async 
   if (run && run.status === 'done' && run.scan) {
     const answers = await answersOf(run.id);
     const p = run.profile || {};
-    const name = run.business_name || (lang === 'ar' ? p.name_ar || p.name : p.name) || site;
+    const name = (lang === 'ar' && p.name_ar) || run.business_name || p.name || site;
     const content = P.report({ run, answers, lang, name, site, token });
     const pv = previewOf(lang, name, run.scan);
     return res.send(R.page({ lang, title: pv.title, desc: pv.desc, slug: 'report/' + token, content, index: false, extra: extra(lang), ogImage: pv.image.replace('__T__', token) }));

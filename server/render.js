@@ -26,7 +26,7 @@ const CFG = () => siteCfg;
 const csp = () => ["default-src 'self'", "script-src 'self' " + scriptHashes.join(' '), "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "font-src 'self'",
   "connect-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'"].join('; ');
 
-const waHref = (text) => siteCfg.whatsapp ? `https://wa.me/${siteCfg.whatsapp}?text=${encodeURIComponent(text)}` : `mailto:${siteCfg.email}?subject=Tawsiya&body=${encodeURIComponent(text)}`;
+const waHref = (text, num) => (num || siteCfg.whatsapp) ? `https://wa.me/${num || siteCfg.whatsapp}?text=${encodeURIComponent(text)}` : `mailto:${siteCfg.email}?subject=Tawsiya&body=${encodeURIComponent(text)}`;
 
 /* opts: lang, title, desc, slug (path without lang prefix or trailing slash), content (html), index (bool), ld (object json string), extra (scripts html) */
 function page(opts) {
