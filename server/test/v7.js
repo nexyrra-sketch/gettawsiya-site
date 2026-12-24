@@ -34,7 +34,7 @@ const uniq = Date.now().toString(36);
   ok(st && st.overall >= 60 && st.has_contact, 'scan finished (' + (st && st.overall) + ')');
   ok(st.progress.feed.length > 0 && st.progress.found && st.progress.found.name === 'Mondri Coffee' && /coffee/.test(st.progress.found.category), 'business detected from the site: ' + JSON.stringify(st.progress.found));
   r = await anon.req('GET', '/en/report/' + tok + '/');
-  ['What AI says about you', 'When customers ask', 'Who AI recommends', 'Where AI gets its information', 'Action plan', 'What we understood'].forEach((t) => ok(r.text.includes(t), 'EN report has: ' + t));
+  ['What AI says about you', 'When customers ask', 'Who AI recommends', 'Where AI gets its information', 'Your action plan', 'Your business, as AI understands it'].forEach((t) => ok(r.text.includes(t), 'EN report has: ' + t));
   ok((r.text.match(/<script>/g) || []).length <= 1, 'no extra inline scripts (CSP)');
   r = await anon.req('GET', '/report/' + tok + '/'); ok(/lang="ar"/.test(r.text) && r.text.includes('ماذا يقول الذكاء الاصطناعي عنك'), 'AR report');
   r = await anon.req('GET', '/report/AAAAAAAAAAAAAAAAAAAAAAAA/'); ok(r.status === 404, 'unknown token 404');
