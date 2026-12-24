@@ -11,6 +11,7 @@ const AS = require('./assistants');
 const PR = require('./profile');
 const BR = require('./brand');
 const SC = require('./scan');
+const DEEP = require('./deep');
 
 const LABEL = (k) => (C.ai[k] ? C.ai[k].label : k);
 const enqueue = (kind, payload, delaySec = 0) => q(`INSERT INTO jobs(kind,payload,run_at) VALUES($1,$2, now() + ($3 || ' seconds')::interval) RETURNING id`, [kind, payload, String(delaySec)]).then((r) => r.rows[0].id);
@@ -35,7 +36,7 @@ async function execRun({ kind, business, request, questions, n = 4, lang }) {
   try {
     const facts = business ? { name: business.name_en || business.name_ar, name_en: business.name_en, name_ar: business.name_ar, area: business.area, city: business.city }
       : { name: request.biz_name, area: request.area, city: request.city };
-    const au = await audit(site, facts, { onStage: (st, d) => { Object.assign(prog, d); return save('site'); } });
+    const au = await audit(site, facts, { deep: true, onStage: (st, d) => { Object.assign(prog, d); return save('site'); } });
     prog.pages = (au.pages || []).length; await save('profile');
     /* the business's real logo, fetched while the assistants answer */
     const logoP = au.error ? Promise.resolve(null) : BR.find(au.signals, au.host).then(async (lg) => {
@@ -44,6 +45,12 @@ async function execRun({ kind, business, request, questions, n = 4, lang }) {
         [run.id, lg.type, lg.data, String(lg.src || '').slice(0, 500), lg.w || null, lg.h || null]);
       return lg;
     }).catch(() => null);
+    /* their own photos for the report, resized; the biggest files are reported as a finding */
+    const photoP = au._pages ? DEEP.photos(au._pages).then(async (x) => {
+      await q('DELETE FROM run_photos WHERE run_id=$1', [run.id]);
+      for (let i = 0; i < x.photos.length; i++) { const f = x.photos[i]; await q('INSERT INTO run_photos(run_id,n,type,data,w,h,src) VALUES($1,$2,$3,$4,$5,$6,$7)', [run.id, i, f.type, f.data, f.w, f.h, f.src.slice(0, 500)]); }
+      return x;
+    }).catch(() => null) : Promise.resolve(null);
     const hint = business ? { name: business.name_en || business.name_ar, category: business.category || business.category_ar, area: business.area, city: business.city }
       : { name: request.biz_name, category: request.category, area: request.area, city: request.city && request.city !== 'Dubai' ? request.city : '' };
     const cleanHint = Object.fromEntries(Object.entries(hint).filter(([, v]) => v));
@@ -80,7 +87,13 @@ async function execRun({ kind, business, request, questions, n = 4, lang }) {
     await save('report');
     const competitors = [...trackedCounts].map(([nm, c]) => ({ name: nm, count: c, tracked: true }))
       .concat([...counts.values()].filter((e) => !tracked.some((t) => norm(t) === norm(e.name))).sort((a, b) => b.count - a.count).slice(0, 15));
-    const logo = await logoP;
+    const logo = await logoP, ph = await photoP;
+    if (au.deep) {
+      const rv = await DEEP.review({ pages: au._pages, profile, questions: qs }).catch(() => null);
+      if (rv) { au.deep.conflicts = au.deep.conflicts.concat(rv.conflicts); Object.assign(au.deep, { typos: rv.typos, proofs: rv.proofs, faq: rv.faq, line: rv.line, title: rv.title, desc: rv.desc, read: true }); }
+      if (ph) { au.deep.photos = ph.photos.map((f) => [f.w, f.h]); au.deep.og = ph.photos.findIndex((f) => au.signals && f.src === au.signals.ogImage); if (ph.heavy.length) au.deep.mistakes.push({ key: 'heavy', sev: ph.heavy[0].kb > 2500 ? 'high' : 'mid', n: ph.heavy.length, ev: ph.heavy.slice(0, 4).map((h) => ({ p: h.p, t: h.t, b: (h.kb / 1024).toFixed(1) + ' MB' })) }); }
+      profile.colors = await DEEP.colours(logo);
+    }
     if (logo) profile.logo = logo.type;
     if (au.signals && au.signals.theme) profile.theme = au.signals.theme;
     if (au.signals && au.signals.home) profile.website = au.signals.home;

@@ -54,7 +54,7 @@ function contactCard(run, site, T) {
 }
 
 /* ------------------------------------------------------------------ full report */
-function report({ run, answers, lang, name, site, token, canonical }) {
+function reportV7({ run, answers, lang, name, site, token, canonical }) {
   const T = I[lang], sc = run.scan, p = run.profile || {};
   const en = lang === 'en';
   const disc = answers.filter((a) => a.kind !== 'brand'), brand = answers.filter((a) => a.kind === 'brand');
@@ -153,6 +153,17 @@ function report({ run, answers, lang, name, site, token, canonical }) {
 </article>`;
 }
 
+/* v10: the editorial report (server/report10.js). reportV7 stays as a fallback. */
+const RX = require('./report10');
+const R11 = require('./report11');
+function report(o) {
+  /* v11: mistakes, facts, look, Instagram and help chapters. If they fail, the report is still complete without them. */
+  let more = {}; try { more = o.extras ? {} : R11.build(o); } catch (e) { console.error('report11 chapters failed', e); }
+  o = Object.assign({}, more, o);
+  try { return RX.report(o, { tone, pct, LABEL, quote, fText, pillarName, logoMark, contactCard, okUrl, SOCIAL, pick, prefix }); }
+  catch (e) { console.error('report10 failed, using v7', e); return reportV7(o); }
+}
+
 /* ------------------------------------------------------------------ live view while the scan runs */
 function live({ lang, site, token, state }) {
   const T = I[lang];
@@ -217,4 +228,4 @@ function progress({ lang, name, site, a, b, answersA, answersB, tasks, token }) 
 </article>`;
 }
 
-module.exports = { report, live, progress, ring, tone, logoMark, contactCard };
+module.exports = { report, reportV7, live, progress, ring, tone, logoMark, contactCard };

@@ -2,6 +2,7 @@
 /* Automatic site audit for the 15 published checks. Each check returns pass / fail / manual with a short note.
    "manual" means we could not decide automatically (for example no Google Places key); it does not count as passed. */
 const F = require('./fetchsafe');
+const DEEP = require('./deep');
 const C = require('../config');
 
 const AI_BOTS = ['GPTBot', 'OAI-SearchBot', 'ChatGPT-User', 'ClaudeBot', 'PerplexityBot', 'Google-Extended'];
@@ -9,14 +10,19 @@ const LB_TYPES = /LocalBusiness|Restaurant|Cafe|CafeOrCoffeeShop|FoodEstablishme
 
 const norm = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ًͯ-ٰٟ]/g, '')
   .replace(/[أإآا]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-const decode = (s) => s.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n));
+const decode = (s) => s.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&copy;/g, '©').replace(/&(?:rsquo|lsquo);/g, '’').replace(/&(?:rdquo|ldquo);/g, '"').replace(/&ndash;/g, '–').replace(/&mdash;/g, '—').replace(/&hellip;/g, '…')
+  .replace(/&#x([0-9a-f]{1,6});/gi, (_, n) => { try { return String.fromCodePoint(parseInt(n, 16)); } catch (e) { return ' '; } }).replace(/&#(\d{1,7});/g, (_, n) => { try { return String.fromCodePoint(+n); } catch (e) { return ' '; } });
 
 function parse(html, base) {
   const out = { title: '', ogName: '', desc: '', lang: '', hreflang: [], ld: [], links: [], text: '', viewport: false, noindex: false, h1: '' };
   const m = (re) => { const x = html.match(re); return x ? decode(x[1]).trim() : ''; };
   out.title = m(/<title[^>]*>([\s\S]*?)<\/title>/i).slice(0, 200);
-  out.ogName = m(/<meta[^>]+property=["']og:site_name["'][^>]*content=["']([^"']*)/i) || m(/<meta[^>]+content=["']([^"']*)["'][^>]*property=["']og:site_name/i);
-  out.desc = m(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)/i);
+  /* meta tags read one by one, so quotes, apostrophes and attribute order never cut the text short */
+  const metas = (html.match(/<meta\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi) || []).map((t) => { const g = (a) => { const x = t.match(new RegExp('\\b' + a + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>"\']+))', 'i')); return x ? x[1] || x[2] || x[3] || '' : ''; }; return { k: (g('property') || g('name')).toLowerCase(), v: decode(g('content')).trim() }; });
+  const mt = (...ks) => { for (const k of ks) { const x = metas.find((y) => y.k === k && y.v); if (x) return x.v; } return ''; };
+  out.ogName = mt('og:site_name');
+  out.desc = mt('description');
+  out.shareImage = !!mt('og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image');
   out.lang = m(/<html[^>]*\blang=["']([^"']+)/i).toLowerCase();
   out.h1 = m(/<h1[^>]*>([\s\S]*?)<\/h1>/i).replace(/<[^>]+>/g, ' ').trim().slice(0, 200);
   out.heads = []; html.replace(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi, (_, x) => { const t = decode(x.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim(); if (t) out.heads.push(t); return ''; });
@@ -38,10 +44,10 @@ function parse(html, base) {
   const imgLogo = []; html.replace(/<img\b[^>]*>/gi, (tag) => { if (imgLogo.length < 3 && /logo/i.test(attr(tag, 'class') + ' ' + attr(tag, 'id') + ' ' + attr(tag, 'alt') + ' ' + attr(tag, 'src'))) { const src = attr(tag, 'src') || (attr(tag, 'data-src')) || (attr(tag, 'srcset').split(/\s/)[0]); if (src && !/^data:/i.test(src)) imgLogo.push(src); } return ''; });
   const icons = []; html.replace(/<link\b[^>]*>/gi, (tag) => { const rel = attr(tag, 'rel').toLowerCase(); if (/icon/.test(rel)) { const sz = parseInt((attr(tag, 'sizes').match(/\d+/) || ['0'])[0], 10); icons.push({ u: attr(tag, 'href'), touch: /apple-touch/.test(rel), sz: sz || (/apple-touch/.test(rel) ? 180 : 16) }); } return ''; });
   icons.sort((a, b) => (b.touch - a.touch) || (b.sz - a.sz));
-  const ogImg = m(/<meta[^>]+property=["']og:image(?::url)?["'][^>]*content=["']([^"']*)/i) || m(/<meta[^>]+content=["']([^"']*)["'][^>]*property=["']og:image["']/i);
+  const ogImg = mt('og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image');
   out.logos = [...new Set(ldLogo.concat(imgLogo, icons.filter((i) => i.sz >= 64).map((i) => i.u)).map(abs).filter(Boolean))].slice(0, 6);
   out.icons = [...new Set(icons.map((i) => abs(i.u)).filter(Boolean))].slice(0, 3);
-  out.ogImage = abs(ogImg);
+  out.ogImage = ogImg ? abs(ogImg) : '';
   out.theme = (m(/<meta[^>]+name=["']theme-color["'][^>]*content=["']([^"']*)/i).match(/^#[0-9a-f]{3,8}$/i) || [''])[0];
   out.text = decode(html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<noscript[\s\S]*?<\/noscript>/gi, ' ').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim().slice(0, 200000);
   return out;
@@ -91,8 +97,9 @@ async function audit(site, facts = {}, opts = {}) {
   } else {
     const host = s.replace(/^https?:\/\//i, '').split('/')[0].toLowerCase();
     let home; const t0 = Date.now();
-    try { home = await F.get('https://' + s.replace(/^https?:\/\//i, '')); }
+    try { home = await F.get('https://' + s.replace(/^https?:\/\//i, ''), { timeout: 20000 }); }
     catch (e) { try { home = await F.get('http://' + s.replace(/^https?:\/\//i, '')); } catch (e2) { res.error = 'unreachable: ' + e2.message; } }
+    if (home && home.status < 400 && /<title>\s*(just a moment|attention required|access denied|are you a robot|one moment, please)/i.test(home.body)) { res.error = 'the site showed a robot check'; home = null; }
     if (!home || home.status >= 400) {
       res.error = res.error || 'status ' + (home && home.status);
       ['https', 'name', 'area', 'hours', 'contact', 'services', 'prices', 'languages', 'faq', 'schema', 'about', 'crawl'].forEach((k) => { checks[k] = R('fail', 'The website did not load (' + res.error + ').'); });
@@ -103,16 +110,22 @@ async function audit(site, facts = {}, opts = {}) {
       const sameHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, '') === new URL(home.finalUrl).hostname.replace(/^www\./, ''); } catch (e) { return false; } };
       const KEY = /about|contact|faq|menu|price|pricing|services|treatments|our-story|team|doctors|reviews|testimonials|location|من-نحن|تواصل|اتصل|الأسئلة|خدمات|الأسعار|اسعار|القائمة|فريق/i;
       const extra = []; const seen = new Set([home.finalUrl]);
-      P0.links.forEach((l) => { if (extra.length < 7 && sameHost(l.url) && !seen.has(l.url) && !/\.(pdf|jpe?g|png|webp|zip|docx?)(\?|$)/i.test(l.url) && (KEY.test(l.href) || KEY.test(l.text))) { seen.add(l.url); extra.push(l.url); } });
+      P0.links.forEach((l) => { if (extra.length < 9 && sameHost(l.url) && !seen.has(l.url) && !/\.(pdf|jpe?g|png|webp|zip|docx?)(\?|$)/i.test(l.url) && (KEY.test(l.href) || KEY.test(l.text))) { seen.add(l.url); extra.push(l.url); } });
+      /* then a few more pages, so the deep read sees the whole site and not only the usual ones */
+      P0.links.forEach((l) => { const u = l.url.split('#')[0]; if (extra.length < 13 && sameHost(u) && !seen.has(u) && !/\.(pdf|jpe?g|png|webp|zip|docx?|mp4)(\?|$)|add-to-cart|\/cart|\/checkout|login|logout|account|wp-|\/feed|cdn-cgi/i.test(u) && !/^(mailto|tel|javascript):/i.test(l.href)) { seen.add(u); extra.push(u); } });
+      P0.html = home.body; P0.url = home.finalUrl;
       const pages = [P0];
-      await Promise.all(extra.map(async (u) => { try { const r = await F.get(u, { timeout: 10000 }); if (r.status < 400) { pages.push(parse(r.body, r.finalUrl)); res.pages.push(r.finalUrl); } } catch (e) {} }));
+      /* six at a time: slow sites answer late, and thirteen requests at once make them slower */
+      const queue = extra.slice(); const load = async (u) => { try { const r = await F.get(u, { timeout: 16000 }); if (r.status < 400 && sameHost(r.finalUrl) && !/^(application|image|video)\//i.test(r.headers['content-type'] || '') && !res.pages.includes(r.finalUrl)) { const pg = parse(r.body, r.finalUrl); pg.html = r.body; pg.url = r.finalUrl; pg.asked = u; pages.push(pg); res.pages.push(r.finalUrl); } } catch (e) {} };
+      await Promise.all(Array.from({ length: 6 }, async () => { while (queue.length) await load(queue.shift()); }));
+      const rank = (p) => { const i = extra.indexOf(p.asked); return i < 0 ? -1 : i; }; pages.sort((x, y) => rank(x) - rank(y)); res.pages = pages.map((p) => p.url);
       if (opts.onStage) await opts.onStage('pages', { pages: pages.length });
       let robots = '';
       try { const r = await F.get(new URL('/robots.txt', home.finalUrl).toString(), { timeout: 8000, maxBytes: 200000 }); if (r.status === 200 && !/<html/i.test(r.body)) robots = r.body; } catch (e) {}
       const smUrl = ((robots.match(/^\s*sitemap:\s*(\S+)/im) || [])[1]) || new URL('/sitemap.xml', home.finalUrl).toString();
-      let sitemapN = -1, llms = false;
-      try { const r = await F.get(smUrl, { timeout: 8000, maxBytes: 800000 }); if (r.status === 200 && /<(urlset|sitemapindex)/i.test(r.body)) sitemapN = (r.body.match(/<loc>/gi) || []).length; } catch (e) {}
-      try { const r = await F.get(new URL('/llms.txt', home.finalUrl).toString(), { timeout: 6000, maxBytes: 200000 }); llms = r.status === 200 && r.body.trim().length > 20 && !/<html/i.test(r.body); } catch (e) {}
+      let sitemapN = -1, llms = false, smBody = '', llmsBody = '';
+      try { const r = await F.get(smUrl, { timeout: 8000, maxBytes: 800000 }); if (r.status === 200 && /<(urlset|sitemapindex)/i.test(r.body)) smBody = r.body; if (smBody) sitemapN = (r.body.match(/<loc>/gi) || []).length; } catch (e) {}
+      try { const r = await F.get(new URL('/llms.txt', home.finalUrl).toString(), { timeout: 6000, maxBytes: 200000 }); llms = r.status === 200 && r.body.trim().length > 20 && !/<html/i.test(r.body); if (llms) llmsBody = r.body; } catch (e) {}
 
       const all = pages.map((p) => p.text).join(' ');
       const ld = [].concat(...pages.map((p) => p.ld));
@@ -191,6 +204,8 @@ async function audit(site, facts = {}, opts = {}) {
         phones, emails, whatsapp: wa || null, social, address: addr ? (typeof biz.address === 'string' ? biz.address : [biz.address.streetAddress, biz.address.addressLocality].filter(Boolean).join(', ')) : '', hours: biz && (biz.openingHours || null),
         ar: ar > 80, en: en > 300, logos: P0.logos, icons: P0.icons, ogImage: P0.ogImage, theme: P0.theme, home: home.finalUrl, heads: [...new Set(heads)].slice(0, 40), text: all.slice(0, 7000), h1: P0.h1, desc: P0.desc, title: P0.title, ldTypes: res.found.schema_types, bizType: biz ? types(biz) : '', areaText: addr };
       res.host = host;
+      if (opts.deep) { try { const d = await DEEP.scan({ pages, home: P0, robots, llmsBody, sitemapBody: smBody, loadMs, siteHost: new URL(home.finalUrl).hostname.replace(/^www\./, '') });
+        res.deep = { pages: d.n, mistakes: d.mistakes, conflicts: d.conflicts }; Object.defineProperty(res, '_pages', { value: d.pages, enumerable: false }); } catch (e) { console.error('deep read', e.message); } }
     }
   }
   // Google profile + reviews
