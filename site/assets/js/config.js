@@ -2,7 +2,7 @@
    Prefer editing CONFIG in build.py and rebuilding, so the HTML, JSON-LD and llms.txt stay in sync. */
 window.TAWSIYA_CONFIG = {
   "domain": "https://gettawsiya.com",
-  "whatsapp": "971507901022",
+  "whatsapp": "971503953988",
   "email": "hello@gettawsiya.com",
   "prices": {
     "fix": 2900,
